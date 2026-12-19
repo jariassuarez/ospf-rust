@@ -1,0 +1,25 @@
+[package]
+name = "ospfd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ospf-config.workspace = true
+ospf-core.workspace = true
+ospf-net.workspace = true
+ospf-rpc.workspace = true
+ospf-wire.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+nix.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,26 @@
+[package]
+name = "ospf-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ospf-core.workspace = true
+ospf-wire.workspace = true
+async-trait.workspace = true
+futures-util.workspace = true
+ipnet.workspace = true
+netlink-packet-route.workspace = true
+nix.workspace = true
+rtnetlink.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

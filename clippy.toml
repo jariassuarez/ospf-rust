@@ -1,0 +1,1 @@
+doc-valid-idents = ["OSPFv2", "OSPFv3", "IPv4", "IPv6", "LSDB", "Netlink", "AllSPFRouters", "AllDRouters", "MaxAge", "MinLSInterval", "MinLSArrival", "MaxAgeDiff"]

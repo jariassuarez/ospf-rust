@@ -1,0 +1,23 @@
+router_id: 10.255.0.1
+area: 0.0.0.0
+ipv6: true
+redistribute_connected: true
+hello_interval: 2
+dead_interval: 6
+
+spf_delay:
+  init_delay_ms: 50
+  short_delay_ms: 100
+  long_delay_ms: 2000
+  holddown_ms: 2000
+  time_to_learn_ms: 500
+
+interfaces:
+  - name: lo
+    passive: true
+  - name: eth0
+    cost: 10
+    network_type: point-to-point
+  - name: eth1
+    cost: 20
+    network_type: point-to-point

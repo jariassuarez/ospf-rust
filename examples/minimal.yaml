@@ -1,0 +1,6 @@
+router_id: 10.255.0.1
+interfaces:
+  - name: lo
+    passive: true
+  - name: eth0
+    cost: 10

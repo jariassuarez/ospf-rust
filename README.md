@@ -10,30 +10,59 @@ A **minimalist**, pure-Rust OSPFv2 (RFC 2328) and OSPFv3 (RFC 5340) routing daem
 - **Direct Linux Netlink FIB:** Programs kernel IPv4 and IPv6 routes via `rtnetlink` (`RTPROT_OSPF` = 188) with zero shell-outs.
 - **Strict safety:** `#![forbid(unsafe_code)]`, zero-panic wire codecs, pedantic Clippy, and `cargo-deny` quality gates.
 
+## Documentation
+
+- [Configuration Reference](docs/configuration.md) — full YAML/JSON schema, defaults, and validation rules
+- [Usage Guide](docs/usage.md) — privileges, CLI flags, 2-node Linux `netns` walkthrough, live reload, and `ospfctl`
+- [RFC Compliance Matrix](docs/rfc-matrix.md) — implemented RFC sections
+- Examples: [`examples/minimal.yaml`](examples/minimal.yaml), [`examples/dual-stack.yaml`](examples/dual-stack.yaml)
+
+## Quick Start
+
+Create a minimal config (`ospf.yaml`):
+
+```yaml
+router_id: 10.255.0.1
+interfaces:
+  - name: lo
+    passive: true
+  - name: eth0
+    cost: 10
+```
+
+Build and run:
+
+```bash
+# Build release binaries
+cargo build --release --bins
+
+# Start ospfd inside a network namespace
+sudo ./target/release/ospfd --netns sat-1 --config ospf.yaml --control-socket /run/ospf/sat-1.sock
+
+# Inspect neighbors, LSDB, and routes
+./target/release/ospfctl --socket /run/ospf/sat-1.sock neighbors --json
+./target/release/ospfctl --socket /run/ospf/sat-1.sock routes --json
+
+# Reload after editing ospf.yaml
+./target/release/ospfctl --socket /run/ospf/sat-1.sock reload
+```
+
 ## Workspace Crates
 
 | Crate | Role |
 | :--- | :--- |
 | `ospf-wire` | Zero-panic OSPFv2 & OSPFv3 packet/LSA codecs and checksums |
 | `ospf-core` | Sans-I/O neighbor/interface FSMs, LSDB, flooding, Dijkstra SPF, RIB diffing |
-| `ospf-config` | Declarative YAML/JSON configuration schema, validation, and live reload diffing |
-| `ospf-net` | Linux raw IPv4/IPv6 proto-89 sockets, `rtnetlink` FIB adapter, link/address watcher |
+| `ospf-config` | Declarative YAML/JSON configuration schema and validator |
+| `ospf-net` | Linux raw IPv4/IPv6 proto-89 sockets, `rtnetlink` FIB adapter, interface discovery |
 | `ospf-rpc` | Unix-socket NDJSON control protocol for status queries and live reload |
 | `ospfd` | Async daemon binary wiring `ospf-core`, `ospf-net`, and `ospf-rpc` |
-| `ospfctl` | CLI client (`neighbors`, `lsdb`, `routes`, `reload`, `health`) |
+| `ospfctl` | CLI client (`health`, `neighbors`, `lsdb`, `routes`, `snapshot`, `reload`) |
 
-## Quick Start
+## Development
 
 ```bash
-# Run full quality gates
-make ci
-
-# Start a daemon in a network namespace
-ospfd --config /path/to/ospf.yaml --control-socket /run/ospf/sat-1.sock
-
-# Inspect state
-ospfctl --socket /run/ospf/sat-1.sock neighbors --json
-ospfctl --socket /run/ospf/sat-1.sock routes
+make ci   # fmt-check, clippy -D warnings, nextest, llvm-cov >= 80%, cargo-deny, cargo doc
 ```
 
 ## License

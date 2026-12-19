@@ -341,4 +341,17 @@ interfaces:
         );
         assert!(OspfConfig::from_yaml_str("router_id: 1.1.1.1\ninterfaces:\n  - name: eth0\n    hello_interval: 10\n    dead_interval: 5\n").is_err());
     }
+
+    #[test]
+    fn bundled_example_configs_validate() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        for name in ["minimal.yaml", "dual-stack.yaml"] {
+            let p = root.join(name);
+            assert!(
+                OspfConfig::from_file(&p).is_ok(),
+                "example config {} failed validation",
+                p.display()
+            );
+        }
+    }
 }

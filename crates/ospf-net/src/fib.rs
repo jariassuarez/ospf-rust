@@ -133,7 +133,7 @@ impl RtnetlinkFibBackend {
         let proto = RouteProtocol::Other(RTPROT_OSPF);
         match entry.prefix {
             IpNet::V4(v4) => {
-                let mut builder = RouteMessageBuilder::<Ipv4Addr>::new()
+                let mut builder = RouteMessageBuilder::<Ipv4Addr>::new_static()
                     .destination_prefix(v4.network(), v4.prefix_len())
                     .protocol(proto)
                     .priority(entry.metric);
@@ -165,7 +165,7 @@ impl RtnetlinkFibBackend {
                 Ok(builder.build())
             }
             IpNet::V6(v6) => {
-                let mut builder = RouteMessageBuilder::<Ipv6Addr>::new()
+                let mut builder = RouteMessageBuilder::<Ipv6Addr>::new_static()
                     .destination_prefix(v6.network(), v6.prefix_len())
                     .protocol(proto)
                     .priority(entry.metric);
@@ -287,7 +287,8 @@ pub async fn discover_interfaces(handle: &Handle) -> Result<Vec<KernelInterface>
             if let AddressAttribute::Address(ip) = attr {
                 match ip {
                     IpAddr::V4(v4) => {
-                        if entry.ipv4.is_none()
+                        if !v4.is_loopback()
+                            && entry.ipv4.is_none()
                             && let Ok(net) = Ipv4Net::new(v4, prefix_len)
                         {
                             entry.ipv4 = Some(net);
@@ -350,7 +351,13 @@ mod tests {
             }],
             metric: 10,
         };
-        assert!(RtnetlinkFibBackend::build_route_message(&v4_single, &if_map).is_ok());
+        assert!(
+            RtnetlinkFibBackend::build_route_message(&v4_single, &if_map).is_ok_and(|msg| {
+                msg.header.kind == netlink_packet_route::route::RouteType::Unicast
+                    && msg.header.table == netlink_packet_route::route::RouteHeader::RT_TABLE_MAIN
+                    && msg.header.scope == netlink_packet_route::route::RouteScope::Universe
+            })
+        );
 
         let v4_ecmp = RouteEntry {
             prefix: IpNet::V4(Ipv4Net::new(Ipv4Addr::new(10, 2, 0, 0), 24).unwrap_or_default()),
@@ -379,7 +386,13 @@ mod tests {
             }],
             metric: 10,
         };
-        assert!(RtnetlinkFibBackend::build_route_message(&v6_single, &if_map).is_ok());
+        assert!(
+            RtnetlinkFibBackend::build_route_message(&v6_single, &if_map).is_ok_and(|msg| {
+                msg.header.kind == netlink_packet_route::route::RouteType::Unicast
+                    && msg.header.table == netlink_packet_route::route::RouteHeader::RT_TABLE_MAIN
+                    && msg.header.scope == netlink_packet_route::route::RouteScope::Universe
+            })
+        );
 
         let missing = RouteEntry {
             prefix: v4_single.prefix,

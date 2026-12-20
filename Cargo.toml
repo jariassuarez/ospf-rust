@@ -50,7 +50,7 @@ async-trait = "0.1"
 futures-util = "0.3"
 rtnetlink = "1.0.0-rc2"
 netlink-packet-route = "1.0.0-rc3"
-nix = { version = "0.32", features = ["sched", "fs", "socket", "net"] }
+nix = { version = "0.32", features = ["sched", "fs", "socket", "net", "uio"] }
 socket2 = { version = "0.6", features = ["all"] }
 proptest = "1.9"
 tempfile = "3.20"

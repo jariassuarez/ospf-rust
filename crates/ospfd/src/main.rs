@@ -17,6 +17,7 @@ use ospf_net::{
     discover_interfaces, enter_netns,
 };
 use ospf_rpc::{RpcRequest, RpcResponse, serve_connection};
+#[cfg(test)]
 use ospf_wire::ALL_SPF_ROUTERS_V6;
 use tokio::net::UnixListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -188,13 +189,13 @@ fn bind_sockets(
                     let name = iface.name.clone();
                     tokio::spawn(async move {
                         loop {
-                            match sock.recv().await {
-                                Ok((src, bytes)) => {
+                            match sock.recv_with_destination().await {
+                                Ok((src, dst, bytes)) => {
                                     if tx
                                         .send(InboundPacket::V3 {
                                             iface: name.clone(),
                                             src,
-                                            dst: ALL_SPF_ROUTERS_V6,
+                                            dst,
                                             bytes,
                                         })
                                         .await

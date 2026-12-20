@@ -5,7 +5,9 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 use nix::sched::{CloneFlags, setns};
-use nix::sys::socket::{MsgFlags, SockaddrIn, SockaddrIn6, recvfrom, sendto};
+use nix::sys::socket::{
+    ControlMessageOwned, MsgFlags, SockaddrIn, SockaddrIn6, recvfrom, sendto, setsockopt, sockopt,
+};
 use ospf_wire::{ALL_SPF_ROUTERS_V4, ALL_SPF_ROUTERS_V6, OSPF_IP_PROTO};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::unix::AsyncFd;
@@ -183,7 +185,7 @@ impl RawOspfV6Socket {
     ///
     /// # Errors
     ///
-    /// Returns [`NetError::Io`] if socket creation, bind, or multicast join fails.
+    /// Returns [`NetError`] if socket creation, configuration or multicast join fails.
     pub fn bind(iface: &str, if_index: u32) -> Result<Self, NetError> {
         let sock = Socket::new(Domain::IPV6, Type::RAW, Some(Protocol::from(OSPF_IP_PROTO)))
             .map_err(|source| NetError::Io {
@@ -199,6 +201,10 @@ impl RawOspfV6Socket {
                 context: format!("SO_BINDTODEVICE {iface}"),
                 source,
             })?;
+        setsockopt(&sock, sockopt::Ipv6RecvPacketInfo, &true).map_err(|source| NetError::Nix {
+            context: format!("enable IPv6 destination metadata on {iface}"),
+            source,
+        })?;
         sock.set_multicast_loop_v6(false)
             .map_err(|source| NetError::Io {
                 context: format!("disable v6 multicast loop on {iface}"),
@@ -271,8 +277,20 @@ impl RawOspfV6Socket {
     ///
     /// # Errors
     ///
-    /// Returns [`NetError`] on socket receive failure.
+    /// Returns [`NetError::Io`] on socket receive failure.
     pub async fn recv(&self) -> Result<(Ipv6Addr, Vec<u8>), NetError> {
+        let (src, _, bytes) = self.recv_with_destination().await?;
+        Ok((src, bytes))
+    }
+
+    /// Receive one OSPFv3 packet, returning `(src_ip, dst_ip, ospf_payload)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NetError`] on socket receive failure.
+    pub async fn recv_with_destination(&self) -> Result<(Ipv6Addr, Ipv6Addr, Vec<u8>), NetError> {
+        use nix::sys::socket::recvmsg;
+        let mut control = nix::cmsg_space!(nix::libc::in6_pktinfo);
         let mut buf = vec![0u8; 4096];
         loop {
             let mut guard = self.inner.readable().await.map_err(|source| NetError::Io {
@@ -280,13 +298,22 @@ impl RawOspfV6Socket {
                 source,
             })?;
             match guard.try_io(|inner| {
-                recvfrom::<SockaddrIn6>(inner.as_raw_fd(), &mut buf)
-                    .map_err(|e| std::io::Error::from_raw_os_error(e as i32))
+                // The OSPFv3 checksum covers the actual destination, including
+                // unicast database exchanges following multicast Hellos.
+                let mut iov = [std::io::IoSliceMut::new(&mut buf)];
+                let msg = recvmsg::<SockaddrIn6>(
+                    inner.as_raw_fd(),
+                    &mut iov,
+                    Some(&mut control),
+                    MsgFlags::empty(),
+                )?;
+                let dst = packet_destination(msg.cmsgs()?)?;
+                Ok((msg.bytes, msg.address, dst))
             }) {
-                Ok(Ok((n, Some(peer)))) => {
-                    return Ok((peer.ip(), buf[..n].to_vec()));
+                Ok(Ok((n, Some(peer), dst))) => {
+                    return Ok((peer.ip(), dst, buf[..n].to_vec()));
                 }
-                Ok(Ok((_, None))) | Err(_) => {}
+                Ok(Ok((_, None, _))) | Err(_) => {}
                 Ok(Err(source)) => {
                     return Err(NetError::Io {
                         context: format!("recv OSPFv3 on {}", self.iface),
@@ -298,9 +325,37 @@ impl RawOspfV6Socket {
     }
 }
 
+fn packet_destination(
+    mut messages: impl Iterator<Item = ControlMessageOwned>,
+) -> std::io::Result<Ipv6Addr> {
+    messages
+        .find_map(|message| match message {
+            ControlMessageOwned::Ipv6PacketInfo(info) => {
+                Some(Ipv6Addr::from(info.ipi6_addr.s6_addr))
+            }
+            _ => None,
+        })
+        .ok_or_else(|| std::io::Error::other("missing IPV6_PKTINFO"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checksum_uses_the_received_ipv6_destination() {
+        let unicast = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 42);
+        for dst in [unicast, ALL_SPF_ROUTERS_V6] {
+            let info = ControlMessageOwned::Ipv6PacketInfo(nix::libc::in6_pktinfo {
+                ipi6_addr: nix::libc::in6_addr {
+                    s6_addr: dst.octets(),
+                },
+                ipi6_ifindex: 2,
+            });
+            assert_eq!(packet_destination(std::iter::once(info)).ok(), Some(dst));
+        }
+        assert!(packet_destination(std::iter::empty()).is_err());
+    }
 
     #[test]
     fn enter_netns_rejects_missing_namespace() {

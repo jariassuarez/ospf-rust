@@ -66,12 +66,24 @@ fn main() -> Result<()> {
         info!(netns = %ns, "entered network namespace");
     }
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    daemon_runtime()?.block_on(run_daemon(cli))
+}
+
+fn daemon_runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .context("failed to build tokio runtime")?;
+        .context("failed to build tokio runtime")
+}
 
-    runtime.block_on(run_daemon(cli))
+#[test]
+fn one_event_loop_per_router() -> Result<()> {
+    let runtime = daemon_runtime()?;
+    assert_eq!(
+        runtime.handle().runtime_flavor(),
+        tokio::runtime::RuntimeFlavor::CurrentThread
+    );
+    Ok(())
 }
 
 fn init_tracing(format: &str) {

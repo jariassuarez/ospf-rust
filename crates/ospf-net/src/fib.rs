@@ -96,13 +96,52 @@ impl FibBackend for FakeFibBackend {
 #[derive(Clone)]
 pub struct RtnetlinkFibBackend {
     handle: Handle,
+    // Linux includes priority in the route key. A replace with a new
+    // priority leaves the previous route live until explicitly withdrawn.
+    priorities: std::sync::Arc<tokio::sync::Mutex<BTreeMap<IpNet, u32>>>,
 }
 
 impl RtnetlinkFibBackend {
     /// Wrap an existing `rtnetlink::Handle`.
     #[must_use]
-    pub const fn new(handle: Handle) -> Self {
-        Self { handle }
+    pub fn new(handle: Handle) -> Self {
+        Self {
+            handle,
+            priorities: std::sync::Arc::default(),
+        }
+    }
+
+    fn withdrawal(prefix: IpNet, metric: u32) -> RouteMessage {
+        let proto = RouteProtocol::Other(RTPROT_OSPF);
+        match prefix {
+            IpNet::V4(v4) => RouteMessageBuilder::<Ipv4Addr>::new()
+                .destination_prefix(v4.network(), v4.prefix_len())
+                .protocol(proto)
+                .priority(metric)
+                .build(),
+            IpNet::V6(v6) => RouteMessageBuilder::<Ipv6Addr>::new()
+                .destination_prefix(v6.network(), v6.prefix_len())
+                .protocol(proto)
+                .priority(metric)
+                .build(),
+        }
+    }
+
+    async fn remove_route(&self, prefix: IpNet, metric: u32) -> Result<(), NetError> {
+        let msg = Self::withdrawal(prefix, metric);
+        match self.handle.route().del(msg).execute().await {
+            Ok(()) => Ok(()),
+            // The kernel also withdraws routes when a link goes down.
+            Err(rtnetlink::Error::NetlinkError(err))
+                if err.code == -nix::libc::ESRCH || err.code == -nix::libc::ENOENT =>
+            {
+                Ok(())
+            }
+            Err(source) => Err(NetError::Rtnetlink {
+                context: format!("remove route {prefix} metric {metric}"),
+                source,
+            }),
+        }
     }
 
     async fn resolve_if_indices(&self) -> Result<BTreeMap<String, u32>, NetError> {
@@ -190,6 +229,7 @@ impl FibBackend for RtnetlinkFibBackend {
         if updates.is_empty() {
             return Ok(());
         }
+        let mut priorities = self.priorities.lock().await;
         let if_map = self.resolve_if_indices().await?;
         for upd in updates {
             match upd {
@@ -204,21 +244,18 @@ impl FibBackend for RtnetlinkFibBackend {
                             context: format!("install route {}", entry.prefix),
                             source,
                         })?;
+                    if let Some(&old) = priorities.get(&entry.prefix)
+                        && old != entry.metric
+                    {
+                        self.remove_route(entry.prefix, old).await?;
+                    }
+                    priorities.insert(entry.prefix, entry.metric);
                 }
                 FibUpdate::Remove(prefix) => {
-                    let proto = RouteProtocol::Other(RTPROT_OSPF);
-                    let msg = match prefix {
-                        IpNet::V4(v4) => RouteMessageBuilder::<Ipv4Addr>::new()
-                            .destination_prefix(v4.network(), v4.prefix_len())
-                            .protocol(proto)
-                            .build(),
-                        IpNet::V6(v6) => RouteMessageBuilder::<Ipv6Addr>::new()
-                            .destination_prefix(v6.network(), v6.prefix_len())
-                            .protocol(proto)
-                            .build(),
-                    };
-                    // Ignore ESRCH when deleting a route that is already gone.
-                    let _ = self.handle.route().del(msg).execute().await;
+                    if let Some(&metric) = priorities.get(prefix) {
+                        self.remove_route(*prefix, metric).await?;
+                        priorities.remove(prefix);
+                    }
                 }
             }
         }
@@ -315,6 +352,21 @@ pub async fn discover_interfaces(handle: &Handle) -> Result<Vec<KernelInterface>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn withdrawal_selects_only_the_previous_protocol_priority() -> Result<(), ipnet::AddrParseError>
+    {
+        use netlink_packet_route::route::RouteAttribute;
+        for address in ["10.128.0.1/32", "2001:db8::1/128"] {
+            let prefix = address.parse()?;
+            let old = RtnetlinkFibBackend::withdrawal(prefix, 27);
+            assert_eq!(old.header.protocol, RouteProtocol::Other(RTPROT_OSPF));
+            assert_eq!(old.header.destination_prefix_length, prefix.prefix_len());
+            assert!(old.attributes.contains(&RouteAttribute::Priority(27)));
+            assert!(!old.attributes.contains(&RouteAttribute::Priority(29)));
+        }
+        Ok(())
+    }
+
     use ospf_core::Nexthop;
 
     use super::*;
